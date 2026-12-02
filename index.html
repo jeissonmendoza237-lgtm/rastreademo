@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RastreaYa · Centro de control</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#0a0f1c;--panel:#121a2c;--line:#232f4a;--text:#e8eefc;--mut:#8b9ab9;--acc:#4f8cff;--ok:#2dd4a0;--warn:#ffb648;--bad:#ff5d6c}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--line)}
+.logo{font-size:22px;font-weight:800}.logo span{color:var(--acc)}
+.live{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);animation:p 1.5s infinite}
+@keyframes p{50%{opacity:.25}}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 12px}
+button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+main{padding:16px 20px;display:grid;gap:14px;grid-template-columns:300px minmax(0,1fr) 270px}
+.kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.kpis small,.mut{color:var(--mut);font-size:12px}
+.kpis b{display:block;font-size:28px;margin-top:4px}
+h2{font-size:14px;margin:0 0 10px}
+input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.filters{display:flex;gap:6px;margin:10px 0;font-size:12px;flex-wrap:wrap}
+.v{display:flex;gap:10px;align-items:center;width:100%;text-align:left;margin-bottom:8px;background:var(--bg)}
+.v.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.v .ico{font-size:22px}.v div{flex:1}.v small{display:block;color:var(--mut)}
+.pill{font-size:11px;font-weight:700}
+#map{height:540px;border-radius:14px;border:1px solid var(--line);background:#16213a;z-index:0}
+.leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
+.pin{width:36px;height:36px;border-radius:50%;background:var(--panel);border:3px solid;display:grid;place-items:center;font-size:17px;box-shadow:0 4px 14px #0009}
+.row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px;gap:8px}
+.bar{height:7px;background:var(--bg);border-radius:9px;overflow:hidden;margin:6px 0 12px}
+.bar i{display:block;height:100%;background:var(--ok);transition:width .6s}
+.alert{font-size:12px;padding:8px 10px;border-left:3px solid var(--warn);background:var(--bg);border-radius:6px;margin-bottom:7px}
+@media(max-width:1000px){main{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:1fr 1fr}#map{height:380px;order:-1}.kpis{order:-2}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">📡 Rastrea<span>Ya</span></div>
+  <div class="live"><i class="dot"></i> Demo con datos simulados · <span id="clock"></span></div>
+  <button id="pause">⏸ Pausar</button>
+</header>
+<main>
+  <section class="kpis">
+    <div class="box"><small>Flota total</small><b id="kTotal"></b></div>
+    <div class="box"><small>En ruta</small><b id="kMove" style="color:var(--ok)"></b></div>
+    <div class="box"><small>Velocidad promedio</small><b id="kSpeed" style="color:var(--acc)"></b></div>
+    <div class="box"><small>Exceso de velocidad</small><b id="kOver" style="color:var(--bad)"></b></div>
+  </section>
+  <aside class="box">
+    <h2>Vehículos</h2>
+    <input id="search" placeholder="Buscar vehículo o conductor" aria-label="Buscar">
+    <div class="filters">
+      <button class="on" data-f="all">Todos</button>
+      <button data-f="move">En ruta</button>
+      <button data-f="stop">Detenidos</button>
+    </div>
+    <div id="list"></div>
+  </aside>
+  <div id="map"></div>
+  <aside class="box">
+    <h2>Detalle</h2>
+    <div id="detail"></div>
+    <h2 style="margin-top:18px">Actividad reciente</h2>
+    <div id="alerts"><div class="mut">Sin novedades por ahora.</div></div>
+  </aside>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const LIMIT = 60;
+const mk = (name, icon, driver, lat, lng, dLat, dLng, speed, fuel) =>
+  ({name, icon, driver, pos:[lat,lng], dir:[dLat,dLng], speed, fuel, trail:[[lat,lng]], over:false});
+const fleet = [
+  mk("Camión 01","🚚","Conductor A",4.6486,-74.0990, .0005, .0004,42,78),
+  mk("Moto 02","🏍️","Conductor B",4.6680,-74.0570,-.0006, .0003,55,64),
+  mk("Van 03","🚐","Conductor C",4.6097,-74.0817, .0003,-.0005,0,91),
+  mk("Carro 04","🚗","Conductor D",4.6351,-74.0703, .0004, .0005,48,37),
+  mk("Camión 05","🚛","Conductor E",4.6245,-74.1100,-.0003, .0006,36,52)
+];
+const $ = id => document.getElementById(id);
+const color = v => !v.speed ? "#8b9ab9" : v.speed > LIMIT ? "#ff5d6c" : "#2dd4a0";
+const status = v => !v.speed ? "Detenido" : v.speed > LIMIT ? "Exceso" : "En ruta";
+let selected = 0, filter = "all", paused = false, step = 0, map = null, alerts = [];
+
+if (window.L) {
+  map = L.map("map").setView([4.640,-74.082], 13);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  }).addTo(map);
+  fleet.forEach((v,i) => {
+    v.line = L.polyline(v.trail, {weight:4, opacity:.7}).addTo(map);
+    v.marker = L.marker(v.pos).addTo(map).bindTooltip(v.name, {offset:[0,-18], direction:"top"});
+    v.marker.on("click", () => select(i));
+  });
+} else {
+  $("map").textContent = "No se pudo cargar el mapa. Revisa tu conexión.";
+}
+
+const buttons = fleet.map((v,i) => {
+  const b = document.createElement("button");
+  b.onclick = () => select(i);
+  $("list").appendChild(b);
+  return b;
+});
+
+function render() {
+  const q = $("search").value.toLowerCase();
+  fleet.forEach((v,i) => {
+    const b = buttons[i];
+    const show = (v.name + " " + v.driver).toLowerCase().includes(q) &&
+      (filter === "all" || (filter === "move") === (v.speed > 0));
+    b.className = "v" + (i === selected ? " sel" : "");
+    b.style.display = show ? "flex" : "none";
+    b.innerHTML = `<span class="ico">${v.icon}</span><div><strong>${v.name}</strong><small>${v.driver} · ${v.speed} km/h</small></div><span class="pill" style="color:${color(v)}">${status(v)}</span>`;
+    if (v.marker) {
+      v.marker.setLatLng(v.pos);
+      v.marker.setIcon(L.divIcon({className:"", iconSize:[36,36],
+        html:`<div class="pin" style="border-color:${color(v)}">${v.icon}</div>`}));
+      v.line.setLatLngs(v.trail);
+      v.line.setStyle({color:color(v), opacity: i === selected ? .9 : .35});
+    }
+  });
+  const s = fleet[selected], moving = fleet.filter(v => v.speed);
+  $("detail").innerHTML = `<div class="row"><span>Vehículo</span><b>${s.icon} ${s.name}</b></div>
+    <div class="row"><span>Estado</span><b style="color:${color(s)}">${status(s)}</b></div>
+    <div class="row"><span>Velocidad</span><b>${s.speed} km/h</b></div>
+    <div class="row"><span>Ubicación</span><b>${s.pos[0].toFixed(4)}, ${s.pos[1].toFixed(4)}</b></div>
+    <div class="row"><span>Combustible</span><b>${Math.round(s.fuel)}%</b></div>
+    <div class="bar"><i style="width:${s.fuel}%"></i></div>`;
+  $("kTotal").textContent = fleet.length;
+  $("kMove").textContent = moving.length;
+  $("kSpeed").textContent = (moving.length ? Math.round(moving.reduce((a,v) => a + v.speed, 0) / moving.length) : 0) + " km/h";
+  $("kOver").textContent = fleet.filter(v => v.speed > LIMIT).length;
+  if (alerts.length) $("alerts").innerHTML = alerts.map(a => `<div class="alert">${a}</div>`).join("");
+  $("clock").textContent = new Date().toLocaleTimeString("es-CO");
+}
+
+function select(i) {
+  selected = i;
+  if (map) map.panTo(fleet[i].pos);
+  render();
+}
+
+function tick() {
+  if (paused) return;
+  step++;
+  fleet.forEach(v => {
+    if (!v.speed) return;
+    v.speed = Math.max(20, Math.min(75, v.speed + Math.round(Math.random()*10 - 5)));
+    v.pos = [v.pos[0] + v.dir[0], v.pos[1] + v.dir[1]];
+    if (step % 24 === 0) v.dir = [-v.dir[0], -v.dir[1]];
+    v.trail = [...v.trail, v.pos].slice(-20);
+    v.fuel = Math.max(5, v.fuel - .1);
+    const over = v.speed > LIMIT;
+    if (over && !v.over) {
+      alerts.unshift(`⚠️ <b>${v.name}</b> superó ${LIMIT} km/h<br><span class="mut">${new Date().toLocaleTimeString("es-CO")}</span>`);
+      alerts = alerts.slice(0,4);
+    }
+    v.over = over;
+  });
+  render();
+}
+
+$("search").oninput = render;
+document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => {
+  filter = b.dataset.f;
+  document.querySelectorAll("[data-f]").forEach(x => x.classList.toggle("on", x === b));
+  render();
+});
+$("pause").onclick = () => {
+  paused = !paused;
+  $("pause").textContent = paused ? "▶ Reanudar" : "⏸ Pausar";
+};
+for (let i = 0; i < 8; i++) tick();
+setInterval(tick, 1200);
+render();
+</script>
+</body>
+</html>
